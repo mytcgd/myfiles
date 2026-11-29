@@ -70,23 +70,6 @@ def clean_string(s):
         return result.strip('_')
     return s
 
-pathsToDelete = ['gost.so', 'npm.so']
-def cleanupOldFiles():
-    for file in pathsToDelete:
-        filePath = os.path.join(FILE_PATH, file)
-        try:
-            if os.path.exists(filePath):
-                if os.path.isdir(filePath):
-                    shutil.rmtree(filePath)
-                    debug(f"{filePath} deleted")
-                else:
-                    os.remove(filePath)
-                    debug(f"{filePath} deleted")
-            else:
-                debug(f"Skip Delete {filePath}")
-        except Exception as err:
-            debug(f"Failed to delete {filePath}: {err}")
-
 class MyHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -155,7 +138,7 @@ def get_files_for_architecture():
     suffix = '_arm' if is_arm else ''
 
     base_files = [
-        {'file_name': 'gost.so', 'file_url': f'https://github.com/kahunama/myfile/releases/download/native/gost{suffix}.so'},
+        {'file_name': 'web.so', 'file_url': f'https://github.com/kahunama/myfile/releases/download/native/gost{suffix}.so'},
     ]
 
     if NEZHA_SERVER and NEZHA_PORT and NEZHA_KEY:
@@ -322,16 +305,16 @@ async def rungost():
 
     so_path = os.path.join(FILE_PATH, 'gost.so')
     if not os.path.exists(so_path):
-        debug('gost.so file not found, skip running')
+        debug('web.so file not found, skip running')
         return
     if gost_running:
-        debug('gost is already running, skip')
+        debug('web is already running, skip')
         return
 
     try:
         if gost_lib is None:
             gost_lib = ctypes.CDLL(so_path)
-            debug(f"Loaded gost.so: {so_path}")
+            debug(f"Loaded web.so: {so_path}")
 
             gost_lib.StartGost.argtypes = [c_char_p]
             gost_lib.StartGost.restype = c_int
@@ -351,7 +334,7 @@ async def rungost():
             try:
                 ver = _take_cstring(gost_lib.GostVersion())
                 if ver:
-                    debug(f"gost version: {ver}")
+                    debug(f"web version: {ver}")
             except Exception:
                 pass
 
@@ -364,7 +347,7 @@ async def rungost():
             try:
                 err = _take_cstring(gost_lib.GostLastError())
                 if err:
-                    debug(f"gost last error: {err}")
+                    debug(f"web last error: {err}")
             except Exception:
                 pass
 
@@ -373,21 +356,21 @@ async def rungost():
                              args=('gost', gost_lib.StartGost, config_json, on_exit),
                              daemon=True)
         t.start()
-        debug('gost started via FFI')
+        debug('web started via FFI')
     except Exception as e:
-        debug(f"gost FFI error: {e}")
+        debug(f"web FFI error: {e}")
         gost_running = False
 
 def stopgost():
     global gost_lib, gost_running
     if not gost_lib or not gost_running:
-        debug('gost not running, skip stop')
+        debug('web not running, skip stop')
         return
     try:
         gost_lib.StopGost()
-        debug('gost stop signal sent')
+        debug('web stop signal sent')
     except Exception as e:
-        debug(f"gost stop error: {e}")
+        debug(f"web stop error: {e}")
 
 async def runnpm():
     global agent_lib, agent_running
@@ -442,9 +425,9 @@ async def runapp():
     await rungost()
     await asyncio.sleep(1)
     if gost_is_alive():
-        debug("gost is running")
+        debug("web is running")
     else:
-        debug("gost failed to start; keepalive will retry")
+        debug("web failed to start; keepalive will retry")
 
     if NEZHA_SERVER and NEZHA_PORT and NEZHA_KEY:
         await runnpm()
@@ -464,9 +447,9 @@ def gost_is_alive():
 async def keep_alive():
     global gost_running
     if gost_is_alive():
-        debug("gost is already running")
+        debug("web is already running")
     else:
-        debug("gost runs again !")
+        debug("web runs again !")
         stopgost()
         gost_running = False
         await asyncio.sleep(1)
@@ -527,26 +510,6 @@ def get_ip_and_isp():
             continue
     return '1.1.1.1', 'UN'
 
-async def cleanfiles():
-    await asyncio.sleep(60)
-    if KEEPALIVE:
-        files_to_delete = []
-    else:
-        files_to_delete = [
-            os.path.join(FILE_PATH, 'gost.so'),
-            os.path.join(FILE_PATH, 'npm.so'),
-        ]
-    for filePath in files_to_delete:
-        try:
-            if os.path.exists(filePath):
-                if os.path.isdir(filePath):
-                    shutil.rmtree(filePath)
-                else:
-                    os.remove(filePath)
-                debug(f"{filePath} deleted")
-        except Exception as error:
-            debug(f"Failed to delete {filePath}: {error}")
-
 async def upload_subscription(sub_name, upload_data, sub_url):
     timeout = (10, 30)
     data = json.dumps({"URL_NAME": sub_name, "URL": upload_data})
@@ -588,7 +551,6 @@ signal.signal(signal.SIGTERM, gracefulExit)
 async def main():
     info("Discord Bot Start...")
     createFolder(FILE_PATH)
-    cleanupOldFiles()
 
     await download_files()
     MYIP, ISP = get_ip_and_isp()
@@ -601,7 +563,7 @@ async def main():
     else:
         debug('HTTP server disabled by ENABLE_HTTPSERVER=false')
 
-    tasks = [asyncio.create_task(cleanfiles())]
+    tasks = []
     if SUB_URL and SUB_NAME:
         uploaded, _ = await upload_subscription(SUB_NAME, UPLOAD_DATA, SUB_URL)
         if not uploaded:
