@@ -100,8 +100,8 @@ def start_http_server():
         except (BrokenPipeError, OSError):
             pass
 
-gost_lib = None
-gost_running = False
+web_lib = None
+web_running = False
 agent_lib = None
 agent_running = False
 http_server = None
@@ -209,7 +209,7 @@ async def download_files():
     files_to_authorize = [f for f in results if f]
     authorize_files(files_to_authorize)
 
-def gost_config():
+def web_config():
     socks_port = TUNNEL_PORT if (ARGO_DOMAIN and TUNNEL_PORT) else PORT_DIRECT
     if ARGO_DOMAIN and not TUNNEL_PORT:
         debug(f"ARGO_DOMAIN is set but PORT is empty; falling back to using PORT_DIRECT={PORT_DIRECT}")
@@ -271,7 +271,7 @@ def gost_config():
     }
     if chains:
         config["chains"] = chains
-    debug(f"gost FFI config: {json.dumps(config)}")
+    debug(f"web FFI config: {json.dumps(config)}")
     return config
 
 def get_agent_config():
@@ -300,74 +300,74 @@ def get_agent_config():
         "Quiet": not DEBUG
     }
 
-async def rungost():
-    global gost_lib, gost_running
+async def runweb():
+    global web_lib, web_running
 
     so_path = os.path.join(FILE_PATH, 'web.so')
     if not os.path.exists(so_path):
         debug('web.so file not found, skip running')
         return
-    if gost_running:
+    if web_running:
         debug('web is already running, skip')
         return
 
     try:
-        if gost_lib is None:
-            gost_lib = ctypes.CDLL(so_path)
+        if web_lib is None:
+            web_lib = ctypes.CDLL(so_path)
             debug(f"Loaded web.so: {so_path}")
 
-            gost_lib.StartGost.argtypes = [c_char_p]
-            gost_lib.StartGost.restype = c_int
-            gost_lib.StartGostFile.argtypes = [c_char_p]
-            gost_lib.StartGostFile.restype = c_int
-            gost_lib.StopGost.argtypes = []
-            gost_lib.StopGost.restype = c_int
-            gost_lib.ReloadGost.argtypes = []
-            gost_lib.ReloadGost.restype = c_int
-            gost_lib.IsGostRunning.argtypes = []
-            gost_lib.IsGostRunning.restype = c_int
-            gost_lib.GostVersion.argtypes = []
-            gost_lib.GostVersion.restype = c_void_p
-            gost_lib.GostLastError.argtypes = []
-            gost_lib.GostLastError.restype = c_void_p
+            web_lib.StartGost.argtypes = [c_char_p]
+            web_lib.StartGost.restype = c_int
+            web_lib.StartGostFile.argtypes = [c_char_p]
+            web_lib.StartGostFile.restype = c_int
+            web_lib.StopGost.argtypes = []
+            web_lib.StopGost.restype = c_int
+            web_lib.ReloadGost.argtypes = []
+            web_lib.ReloadGost.restype = c_int
+            web_lib.IsGostRunning.argtypes = []
+            web_lib.IsGostRunning.restype = c_int
+            web_lib.GostVersion.argtypes = []
+            web_lib.GostVersion.restype = c_void_p
+            web_lib.GostLastError.argtypes = []
+            web_lib.GostLastError.restype = c_void_p
 
             try:
-                ver = _take_cstring(gost_lib.GostVersion())
+                ver = _take_cstring(web_lib.GostVersion())
                 if ver:
                     debug(f"web version: {ver}")
             except Exception:
                 pass
 
-        config = gost_config()
+        config = web_config()
         config_json = json.dumps(config)
 
         def on_exit():
-            global gost_running
-            gost_running = False
+            global web_running
+            web_running = False
             try:
-                err = _take_cstring(gost_lib.GostLastError())
+                err = _take_cstring(web_lib.GostLastError())
                 if err:
                     debug(f"web last error: {err}")
             except Exception:
                 pass
 
-        gost_running = True
+        web_running = True
         t = threading.Thread(target=_ffi_thread,
-                             args=('gost', gost_lib.StartGost, config_json, on_exit),
+                             args=('web', web_lib.StartGost, config_json, on_exit),
                              daemon=True)
         t.start()
         debug('web started via FFI')
     except Exception as e:
         debug(f"web FFI error: {e}")
-        gost_running = False
+        web_running = False
 
-def stopgost():
-    global gost_lib, gost_running
-    if not gost_lib or not gost_running:
+def stopweb():
+    global web_lib, web_running
+    if not web_lib or not web_running:
         debug('web not running, skip stop')
         return
     try:
-        gost_lib.StopGost()
+        web_lib.StopGost()
         debug('web stop signal sent')
     except Exception as e:
         debug(f"web stop error: {e}")
@@ -422,9 +422,9 @@ def stopnpm():
         debug(f"agent stop error: {e}")
 
 async def runapp():
-    await rungost()
+    await runweb()
     await asyncio.sleep(1)
-    if gost_is_alive():
+    if web_is_alive():
         debug("web is running")
     else:
         debug("web failed to start; keepalive will retry")
@@ -436,24 +436,24 @@ async def runapp():
     else:
         debug("nezha variable is empty, skip running")
 
-def gost_is_alive():
-    if not gost_lib or not gost_running:
+def web_is_alive():
+    if not web_lib or not web_running:
         return False
     try:
-        return bool(gost_lib.IsGostRunning())
+        return bool(web_lib.IsGostRunning())
     except Exception:
-        return gost_running
+        return web_running
 
 async def keep_alive():
-    global gost_running
-    if gost_is_alive():
+    global web_running
+    if web_is_alive():
         debug("web is already running")
     else:
         debug("web runs again !")
-        stopgost()
-        gost_running = False
+        stopweb()
+        web_running = False
         await asyncio.sleep(1)
-        await rungost()
+        await runweb()
 
     await asyncio.sleep(5)
 
@@ -542,7 +542,7 @@ def gracefulExit(signum, frame):
     if shutdown_started:
         return
     shutdown_started = True
-    info(f'Shutting down ({signum})...')
+    debug(f'Shutting down ({signum})...')
     os.kill(os.getpid(), signal.SIGKILL)
 
 signal.signal(signal.SIGINT, gracefulExit)
