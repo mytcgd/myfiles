@@ -303,7 +303,7 @@ def get_agent_config():
 async def rungost():
     global gost_lib, gost_running
 
-    so_path = os.path.join(FILE_PATH, 'gost.so')
+    so_path = os.path.join(FILE_PATH, 'web.so')
     if not os.path.exists(so_path):
         debug('web.so file not found, skip running')
         return
