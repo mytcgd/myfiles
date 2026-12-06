@@ -12,18 +12,31 @@ import requests
 from datetime import datetime
 import json
 import base64
+import secrets
 import asyncio
 
 FILE_PATH = os.environ.get('FILE_PATH', './.cache')
-INTERVAL_SECONDS = int(os.environ.get("TIME", 100))
-ENABLE_HTTPSERVER = os.environ.get('ENABLE_HTTPSERVER', 'false').lower() == 'true'
+INTERVAL_SECONDS = int(os.environ.get('TIME', 100))
+ENABLE_HTTPSERVER = os.environ.get('ENABLE_HTTPSERVER', 'true').lower() == 'true'
 DEBUG = os.environ.get('DEBUG', 'false').lower() == 'true'
 KEEPALIVE = os.environ.get('KEEPALIVE', 'false').lower() == 'true'
-PORT = int(os.environ.get('PORT', 20173))
-MYIP_URL = os.environ.get('MYIP_URL', '')
-HY2_SNI = os.environ.get('HY2_SNI', 'https://bing.com')
-HY2_PORT = int(os.environ.get('SERVER_PORT') or os.environ.get('HY2_PORT') or 3001)
+ENABLE_ARGO = os.environ.get('ENABLE_ARGO', 'true').lower() == 'true'
+
+VLPATH = os.environ.get('VLPATH', 'startvl')
+XHPPATH = os.environ.get('XHPPATH', '')
+SNI = os.environ.get('SNI', 'www.yahoo.com')
+SHORTID = os.environ.get('SHORTID', '')
+REAL_PORT = os.environ.get('REAL_PORT', '')
+SOCKS_PORT = os.environ.get('SOCKS_PORT', '')
+SOCKS_USER = os.environ.get('SOCKS_USER', '')
+SOCKS_PASS = os.environ.get('SOCKS_PASS', '')
 LOCAL_DOMAIN = os.environ.get('LOCAL_DOMAIN', '')
+
+PORT = int(os.environ.get('PORT') or os.environ.get('SERVER_PORT') or 3000)
+V_PORT = os.environ.get('V_PORT', '8080')
+CFIP = os.environ.get('CFIP', 'ip.sb')
+CFPORT = os.environ.get('CFPORT', '443')
+MYIP_URL = os.environ.get('MYIP_URL', '')
 
 UUID = os.environ.get('UUID', '0405de91-1be7-440e-93ee-906c17a07112')
 NEZHA_SERVER = os.environ.get('NEZHA_SERVER', 'my.tcguangda.eu.org')
@@ -31,6 +44,18 @@ NEZHA_KEY = os.environ.get('NEZHA_KEY', 'ilovehesufeng520')
 NEZHA_PORT = os.environ.get('NEZHA_PORT', '443')
 SUB_NAME = os.environ.get('SUB_NAME', 'hostrix')
 SUB_URL = os.environ.get('SUB_URL', 'https://jy.tcgd.nyc.mn/upload-aac316c5-a112-40e1-9319-10d25e4e8d44')
+
+ARGO_DOMAIN = os.environ.get('ARGO_DOMAIN', 'hx.kahu.nyc.mn')
+ARGO_AUTH = os.environ.get('ARGO_AUTH', 'eyJhIjoiZDllZTU2YjkyYTAyMTFhODc2OGZkMzlkZjcwZjJlOGYiLCJ0IjoiNWY1YTBkMWYtYTQ5My00Mjg4LTgzNWYtM2RmNTlkOGY4ZWNjIiwicyI6IlpqSTVaVGcwTjJZdE1qUXpaQzAwT0RabExUazROamN0TTJFek1XRTRNV1UyTWpSbSJ9')
+MY_DOMAIN = os.environ.get('MY_DOMAIN', '')
+
+xray_lib = None
+cloudflared_lib = None
+agent_lib = None
+xray_running = False
+cloudflared_running = False
+agent_running = False
+REALITY_PBK = ''
 
 def log(level, msg):
     if not DEBUG and level == "DEBUG":
@@ -62,7 +87,8 @@ def clean_string(s):
         return result.strip('_')
     return s
 
-pathsToDelete = ['web.so', 'npm.so', 'server.crt', 'server.key']
+pathsToDelete = ['bot.so', 'web.so', 'npm.so', 'boot.log', 'tunnel.json', 'tunnel.yml', 'xconf', 'config.yml']
+
 def cleanupOldFiles():
     for file in pathsToDelete:
         filePath = os.path.join(FILE_PATH, file)
@@ -70,47 +96,35 @@ def cleanupOldFiles():
             if os.path.exists(filePath):
                 if os.path.isdir(filePath):
                     shutil.rmtree(filePath)
-                    debug(f"{filePath} deleted")
+                    debug(f"{filePath} deleted (directory)")
                 else:
                     os.remove(filePath)
-                    debug(f"{filePath} deleted")
-            else:
-                debug(f"Skip Delete {filePath}")
+                    debug(f"{filePath} deleted (file)")
         except Exception as err:
             debug(f"Failed to delete {filePath}: {err}")
-
-def find_index_html():
-    here = os.path.dirname(os.path.abspath(__file__))
-    for folder in (here, os.path.dirname(here), os.getcwd()):
-        path = os.path.join(folder, 'index.html')
-        if os.path.isfile(path):
-            return path
-    return None
 
 class MyHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
     def do_GET(self):
-        if self.path.split('?', 1)[0] in ('/', '/index.html'):
-            page = find_index_html()
-            if page:
-                try:
-                    with open(page, 'rb') as file:
-                        content = file.read()
-                    content_type = 'text/html; charset=utf-8'
-                except OSError as e:
-                    debug(f"Failed to read {page}: {e}")
-                    content = b'Hello, world'
-                    content_type = 'text/plain; charset=utf-8'
-            else:
-                content = b'Hello, world'
-                content_type = 'text/plain; charset=utf-8'
-            self.send_response(200)
-            self.send_header('Content-Type', content_type)
-            self.send_header('Content-Length', str(len(content)))
-            self.end_headers()
-            self.wfile.write(content)
+        if self.path == '/':
+            try:
+                with open(os.path.join('index.html'), 'rb') as file:
+                    content = file.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(content)
+            except FileNotFoundError:
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/plain; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(b'Hello, world')
+            except Exception as e:
+                self.send_response(500)
+                self.end_headers()
+                self.wfile.write(f'Server error: {str(e)}'.encode())
         else:
             self.send_response(404)
             self.end_headers()
@@ -118,64 +132,29 @@ class MyHandler(BaseHTTPRequestHandler):
 
 def start_http_server():
     try:
-        global http_server
         server = HTTPServer(('0.0.0.0', PORT), MyHandler)
-        server.timeout = 0.5
-        http_server = server
-        debug(f"✅ server is running on port {PORT}")
+        info(f"✅ server is running on port {PORT}")
         server.serve_forever()
-    except OSError as e:
-        debug(f"HTTP server failed on port {PORT}: {e}")
     except Exception as e:
-        try:
-            debug(f"HTTP server stopped: {e}")
-        except (BrokenPipeError, OSError):
-            pass
+        print(f"HTTP server stopped: {e}")
 
-hy_lib = None
-hy_running = False
-agent_lib = None
-agent_running = False
-http_server = None
-shutdown_started = False
+def generate_keys():
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
 
-def _ffi_thread(name, start_fn, config_json, on_exit):
-    """在独立线程中运行阻塞的 FFI Start 函数"""
-    try:
-        code = start_fn(config_json.encode('utf-8'))
-        if code != 0:
-            debug(f"{name} exited with code: {code}")
-        else:
-            debug(f"{name} exited with code: {code}")
-    except Exception as e:
-        debug(f"{name} FFI error: {e}")
-    finally:
-        on_exit()
-
-async def getcertificateandkey():
-    try:
-        key_path = os.path.join(FILE_PATH, "server.key")
-        cert_path = os.path.join(FILE_PATH, "server.crt")
-
-        gen_key = await asyncio.create_subprocess_shell(
-            f"openssl ecparam -genkey -name prime256v1 -out {key_path}",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-        )
-        await gen_key.communicate()
-        if gen_key.returncode != 0:
-            debug(f"openssl keygen failed (exit {gen_key.returncode})")
-
-        gen_cert = await asyncio.create_subprocess_shell(
-            f"openssl req -x509 -nodes -days 365000 -key {key_path} -out {cert_path} -subj '/CN=bing.com'",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-        )
-        await gen_cert.communicate()
-        if gen_cert.returncode != 0:
-            debug(f"openssl cert failed (exit {gen_cert.returncode})")
-
-        debug(f"Certificate generated: {FILE_PATH}")
-    except Exception as e:
-        debug(f"Certificate generation failed: {e}")
+    private_key = X25519PrivateKey.generate()
+    priv_der = private_key.private_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption()
+    )
+    pub_der = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    PublicKey = base64.urlsafe_b64encode(pub_der[12:44]).decode().rstrip('=')
+    PrivateKey = base64.urlsafe_b64encode(priv_der[16:48]).decode().rstrip('=')
+    return PublicKey, PrivateKey
 
 def get_files_for_architecture():
     arch = os.uname().machine
@@ -183,9 +162,13 @@ def get_files_for_architecture():
     suffix = '_arm' if is_arm else ''
 
     base_files = [
-        {'file_name': 'web.so', 'file_url': f'https://github.com/kahunama/myfile/releases/download/native/hy{suffix}.so'},
+        {'file_name': 'web.so', 'file_url': f'https://github.com/kahunama/myfile/releases/download/native/web{suffix}.so'},
     ]
-
+    if ENABLE_ARGO and V_PORT:
+        base_files.append({
+            'file_name': 'bot.so',
+            'file_url': f'https://github.com/kahunama/myfile/releases/download/native/bot{suffix}.so'
+        })
     if NEZHA_SERVER and NEZHA_PORT and NEZHA_KEY:
         base_files.append({
             'file_name': 'npm.so',
@@ -254,26 +237,49 @@ async def download_files():
     files_to_authorize = [f for f in results if f]
     authorize_files(files_to_authorize)
 
-def webconfig():
-    cert_path = os.path.join(FILE_PATH, "server.crt")
-    key_path = os.path.join(FILE_PATH, "server.key")
+def argoType():
+    if not ARGO_AUTH or not ARGO_DOMAIN:
+        debug("ARGO_DOMAIN or ARGO_AUTH is empty, use quick tunnels")
+        return
+
+    if 'TunnelSecret' in ARGO_AUTH:
+        with open(os.path.join(FILE_PATH, 'tunnel.json'), 'w') as f:
+            f.write(ARGO_AUTH)
+        tunnel_yaml = f"""tunnel: {ARGO_AUTH.split('"')[11]}
+credentials-file: {os.path.join(FILE_PATH, 'tunnel.json')}
+protocol: http2
+
+ingress:
+  - hostname: {ARGO_DOMAIN}
+    service: http://localhost:{V_PORT}
+    originRequest:
+      noTLSVerify: true
+  - service: http_status:404
+"""
+        with open(os.path.join(FILE_PATH, 'tunnel.yml'), 'w') as f:
+            f.write(tunnel_yaml)
+    else:
+        debug("Use token connect to tunnel")
+
+def get_cloudflared_config():
     config = {
-        "listen": f":{HY2_PORT}",
-        "cert": cert_path,
-        "key": key_path,
-        "auth": {
-            "type": "password",
-            "password": UUID
-        },
-        "masquerade": {
-            "type": "proxy",
-            "proxy": {
-                "url": HY2_SNI,
-                "rewriteHost": True
-            }
-        }
+        "Protocol": "http2",
+        "LogLevel": "info" if DEBUG else "error",
+        "Quiet": not DEBUG
     }
-    debug(f"web FFI config: {json.dumps(config)}")
+
+    if re.match(r'^[A-Z0-9a-z=]{120,250}$', ARGO_AUTH):
+        config["Token"] = ARGO_AUTH
+        config["Args"] = []
+    elif 'TunnelSecret' in ARGO_AUTH:
+        config["Args"] = ["--edge-ip-version", "auto", "--config",
+                          os.path.join(FILE_PATH, 'tunnel.yml'), "run"]
+    else:
+        config["LogLevel"] = "info"
+        config["Url"] = f"http://localhost:{V_PORT}"
+        config["Args"] = ["--edge-ip-version", "auto", "--no-autoupdate",
+                          "--logfile", os.path.join(FILE_PATH, 'boot.log')]
+
     return config
 
 def get_agent_config():
@@ -302,64 +308,298 @@ def get_agent_config():
         "Quiet": not DEBUG
     }
 
+def load_so(name, so_path):
+    try:
+        lib = ctypes.CDLL(so_path)
+        debug(f"Loaded {name}: {so_path}")
+        return lib
+    except Exception as e:
+        debug(f"Failed to load {name}: {e}")
+        return None
+
+def _ffi_thread(name, start_fn, config_json, on_exit):
+    try:
+        code = start_fn(config_json.encode('utf-8'))
+        debug(f"{name} exited with code: {code}")
+    except Exception as e:
+        debug(f"{name} FFI error: {e}")
+    finally:
+        on_exit()
+
+def generate_config():
+    global SHORTID, REALITY_PBK
+    vlpath = '/' + str(VLPATH)
+    xhppath = '/' + str(XHPPATH)
+
+    PublicKey = None
+    PrivateKey = None
+    if REAL_PORT:
+        PublicKey, PrivateKey = generate_keys()
+        REALITY_PBK = PublicKey
+        if not SHORTID:
+            SHORTID = secrets.token_hex(8)
+
+    config = {
+        "log": {
+            "access": "/dev/null",
+            "error": "/dev/null",
+            "loglevel": "none"
+        },
+        "dns": {
+            "servers": [
+                "https+local://8.8.8.8/dns-query"
+            ]
+        },
+        "inbounds": [],
+        "outbounds": [
+            {
+                "tag": "direct",
+                "protocol": "freedom"
+            },
+            {
+                "tag": "block",
+                "protocol": "blackhole"
+            }
+        ]
+    }
+
+    if V_PORT:
+        v_port = int(V_PORT)
+        if VLPATH:
+            config["inbounds"].append({
+                "port": v_port,
+                "listen": "::",
+                "protocol": "vless",
+                "settings": {
+                    "clients": [
+                        {
+                            "id": UUID,
+                            "level": 0
+                        }
+                    ],
+                    "decryption": "none"
+                },
+                "streamSettings": {
+                    "network": "ws",
+                    "security": "none",
+                    "wsSettings": {
+                        "path": vlpath
+                    }
+                },
+                "sniffing": {
+                    "enabled": True,
+                    "destOverride": [
+                        "http",
+                        "tls",
+                        "quic"
+                    ],
+                    "metadataOnly": False
+                }
+            })
+        elif XHPPATH:
+            config["inbounds"].append({
+                "port": v_port,
+                "listen": "::",
+                "protocol": "vless",
+                "settings": {
+                    "clients": [
+                        {
+                            "id": UUID
+                        }
+                    ],
+                    "decryption": "none"
+                },
+                "streamSettings": {
+                    "network": "xhttp",
+                    "security": "none",
+                    "xhttpSettings": {
+                        "mode": "packet-up",
+                        "path": xhppath
+                    }
+                },
+                "sniffing": {
+                    "enabled": True,
+                    "destOverride": [
+                        "http",
+                        "tls",
+                        "quic"
+                    ],
+                    "metadataOnly": False
+                }
+            })
+
+    if REAL_PORT:
+        real_port = int(REAL_PORT)
+        config["inbounds"].append({
+            "tag": "reality",
+            "port": real_port,
+            "listen": "::",
+            "protocol": "vless",
+            "settings": {
+                "clients": [
+                    {
+                        "id": UUID,
+                        "flow": "xtls-rprx-vision"
+                    }
+                ],
+                "decryption": "none"
+            },
+            "streamSettings": {
+                "network": "tcp",
+                "security": "reality",
+                "realitySettings": {
+                    "show": False,
+                    "dest": f"{SNI}:443",
+                    "xver": 0,
+                    "serverNames": [
+                        SNI
+                    ],
+                    "privateKey": PrivateKey,
+                    "shortIds": [
+                        SHORTID
+                    ]
+                }
+            },
+            "sniffing": {
+                "enabled": True,
+                "destOverride": [
+                    "http",
+                    "tls"
+                ],
+                "metadataOnly": False
+            }
+        })
+
+    if SOCKS_PORT:
+        socks_port = int(SOCKS_PORT)
+        config["inbounds"].append({
+            "port": socks_port,
+            "listen": "0.0.0.0",
+            "protocol": "socks",
+            "settings": {
+                "auth": "password",
+                "accounts": [
+                    {
+                        "user": SOCKS_USER,
+                        "pass": SOCKS_PASS
+                    }
+                ],
+                "udp": True,
+                "ip": "::"
+            }
+        })
+
+    return config
+
 async def runweb():
-    global hy_lib, hy_running
+    global xray_lib, xray_running
 
     so_path = os.path.join(FILE_PATH, 'web.so')
     if not os.path.exists(so_path):
         debug('web.so file not found, skip running')
         return
-    if hy_running:
-        debug('web is already running, skip')
+    if xray_running:
+        debug('xray is already running, skip')
         return
 
     try:
-        hy_lib = ctypes.CDLL(so_path)
-        debug(f"Loaded web.so: {so_path}")
+        xray_lib = load_so('xray', so_path)
+        if not xray_lib:
+            return
 
-        hy_lib.StartHysteriaServer.argtypes = [c_char_p]
-        hy_lib.StartHysteriaServer.restype = c_int
-        hy_lib.StopHysteriaServer.argtypes = []
-        hy_lib.StopHysteriaServer.restype = c_int
-        hy_lib.HysteriaVersion.argtypes = []
-        hy_lib.HysteriaVersion.restype = c_char_p
+        xray_lib.StartXray.argtypes = [c_char_p]
+        xray_lib.StartXray.restype = c_int
+        xray_lib.StopXray.argtypes = []
+        xray_lib.StopXray.restype = c_int
+        xray_lib.XrayVersion.argtypes = []
+        xray_lib.XrayVersion.restype = c_char_p
 
         try:
-            ver = hy_lib.HysteriaVersion()
+            ver = xray_lib.XrayVersion()
             if ver:
-                debug(f"hysteria version: {ver.decode()}")
+                debug(f"xray version: {ver.decode()}")
         except Exception:
             pass
 
-        config = webconfig()
+        config = generate_config()
         config_json = json.dumps(config)
 
         def on_exit():
-            global hy_running
-            hy_running = False
+            global xray_running
+            xray_running = False
 
-        hy_running = True
+        xray_running = True
         t = threading.Thread(target=_ffi_thread,
-                             args=('web', hy_lib.StartHysteriaServer, config_json, on_exit),
+                             args=('xray', xray_lib.StartXray, config_json, on_exit),
                              daemon=True)
         t.start()
-        debug('web started via FFI')
+        debug('xray started via FFI')
     except Exception as e:
-        debug(f"web FFI error: {e}")
-        hy_running = False
+        debug(f"xray FFI error: {e}")
+        xray_running = False
 
 def stopweb():
-    global hy_lib, hy_running
-    if not hy_lib or not hy_running:
-        debug('web not running, skip stop')
+    global xray_lib, xray_running
+    if not xray_lib or not xray_running:
+        debug('xray not running, skip stop')
         return
     try:
-        hy_lib.StopHysteriaServer()
-        debug('web stop signal sent')
+        xray_lib.StopXray()
+        debug('xray stop signal sent')
     except Exception as e:
-        debug(f"web stop error: {e}")
+        debug(f"xray stop error: {e}")
 
-async def runnpm():
+def runbot():
+    global cloudflared_lib, cloudflared_running
+
+    so_path = os.path.join(FILE_PATH, 'bot.so')
+    if not os.path.exists(so_path):
+        debug('bot.so file not found, skip running')
+        return
+    if cloudflared_running:
+        debug('cloudflared is already running, skip')
+        return
+
+    try:
+        cloudflared_lib = load_so('cloudflared', so_path)
+        if not cloudflared_lib:
+            return
+
+        cloudflared_lib.StartCloudflared.argtypes = [c_char_p]
+        cloudflared_lib.StartCloudflared.restype = c_int
+        cloudflared_lib.StopCloudflared.argtypes = []
+        cloudflared_lib.StopCloudflared.restype = c_int
+
+        config = get_cloudflared_config()
+        config_json = json.dumps(config)
+        debug(f"cloudflared config: {config_json}")
+
+        def on_exit():
+            global cloudflared_running
+            cloudflared_running = False
+
+        cloudflared_running = True
+        t = threading.Thread(target=_ffi_thread,
+                             args=('cloudflared', cloudflared_lib.StartCloudflared, config_json, on_exit),
+                             daemon=True)
+        t.start()
+        debug('cloudflared started via FFI')
+    except Exception as e:
+        debug(f"cloudflared FFI error: {e}")
+        cloudflared_running = False
+
+def stopbot():
+    global cloudflared_lib, cloudflared_running
+    if not cloudflared_lib or not cloudflared_running:
+        debug('cloudflared not running, skip stop')
+        return
+    try:
+        cloudflared_lib.StopCloudflared()
+        debug('cloudflared stop signal sent')
+    except Exception as e:
+        debug(f"cloudflared stop error: {e}")
+
+def runnpm():
     global agent_lib, agent_running
 
     so_path = os.path.join(FILE_PATH, 'npm.so')
@@ -371,8 +611,9 @@ async def runnpm():
         return
 
     try:
-        agent_lib = ctypes.CDLL(so_path)
-        debug(f"Loaded npm.so: {so_path}")
+        agent_lib = load_so('agent', so_path)
+        if not agent_lib:
+            return
 
         agent_lib.StartNezhaAgent.argtypes = [c_char_p]
         agent_lib.StartNezhaAgent.restype = c_int
@@ -409,48 +650,114 @@ def stopnpm():
         debug(f"agent stop error: {e}")
 
 async def runapp():
+    if ENABLE_ARGO and V_PORT:
+        argoType()
+        runbot()
+        await asyncio.sleep(5)
+        debug('bot is running')
+    else:
+        debug('bot is not allowed, skip running')
+
     await runweb()
     await asyncio.sleep(1)
-    debug("web is running")
+    debug('web is running')
 
     if NEZHA_SERVER and NEZHA_PORT and NEZHA_KEY:
-        await runnpm()
+        runnpm()
         await asyncio.sleep(1)
-        debug("agent is running")
+        debug('npm is running')
     else:
-        debug("nezha variable is empty, skip running")
+        debug('npm variable is empty, skip running')
 
 async def keep_alive():
-    global hy_running
-    if hy_running:
-        debug("web is already running")
+    if xray_running:
+        debug("xray is already running")
     else:
-        debug("web runs again !")
+        debug('xray runs again !')
         await runweb()
 
     await asyncio.sleep(5)
 
+    if ENABLE_ARGO and V_PORT:
+        if cloudflared_running:
+            debug("cloudflared is already running")
+        else:
+            debug('cloudflared runs again !')
+            runbot()
+
+    await asyncio.sleep(5)
+
     if NEZHA_SERVER and NEZHA_PORT and NEZHA_KEY:
-        global agent_running
         if agent_running:
             debug("agent is already running")
         else:
-            debug("agent runs again !")
-            await runnpm()
+            debug('agent runs again !')
+            runnpm()
 
-def generate_links(MYIP, ISP):
+def getArgoDomainFromLog():
+    bootfile_path = os.path.join(FILE_PATH, 'boot.log')
+    if not os.path.exists(bootfile_path) or os.path.getsize(bootfile_path) == 0:
+        return None
+    with open(bootfile_path, 'r', encoding='utf-8') as f:
+        content = f.read()
+    matches = re.findall(r'info.*https://(.*trycloudflare\.com)', content)
+    return matches[-1] if matches else None
+
+def buildurl(argo_domain, MYIP, ISP):
     if LOCAL_DOMAIN:
         myaddress = LOCAL_DOMAIN
     else:
         myaddress = MYIP
-    Node_DATA = f"hysteria2://{UUID}@{myaddress}:{HY2_PORT}/?sni=www.bing.com&alpn=h3&insecure=1#{ISP}-{SUB_NAME}"
-    return Node_DATA
+
+    urls = []
+    if V_PORT:
+        if VLPATH:
+            urls.append(f"vless://{UUID}@{CFIP}:{CFPORT}?encryption=none&security=tls&sni={argo_domain}"
+                        f"&type=ws&host={argo_domain}&path=%2F{VLPATH}%3Fed%3D2560#{ISP}-{SUB_NAME}")
+        elif XHPPATH:
+            urls.append(f"vless://{UUID}@{CFIP}:{CFPORT}?encryption=none&security=tls&sni={argo_domain}"
+                        f"&type=xhttp&host={argo_domain}&path=%2F{XHPPATH}%3Fed%3D2560&mode=packet-up#{ISP}-{SUB_NAME}")
+
+    if REAL_PORT:
+        urls.append(f"vless://{UUID}@{myaddress}:{REAL_PORT}?encryption=none&flow=xtls-rprx-vision"
+                    f"&security=reality&sni={SNI}&fp=chrome&pbk={REALITY_PBK}&sid={SHORTID}"
+                    f"&type=tcp&headerType=none#{ISP}-{SUB_NAME}-realtcp")
+
+    if SOCKS_PORT:
+        credentials = f"{SOCKS_USER}:{SOCKS_PASS}"
+        b64 = base64.b64encode(credentials.encode()).decode()
+        urls.append(f"socks://{b64}@{MYIP}:{SOCKS_PORT}#{ISP}-{SUB_NAME}")
+
+    return "\n".join(urls)
+
+async def extract_domains(MYIP, ISP):
+    current_argo_domain = ''
+    if ENABLE_ARGO and V_PORT:
+        if ARGO_AUTH and ARGO_DOMAIN:
+            current_argo_domain = ARGO_DOMAIN
+        else:
+            try:
+                await asyncio.sleep(3)
+                current_argo_domain = getArgoDomainFromLog()
+                if not current_argo_domain:
+                    debug('boot.log domain not found, retrying...')
+                    await asyncio.sleep(10)
+                    current_argo_domain = getArgoDomainFromLog()
+                    if not current_argo_domain:
+                        debug('Failed to obtain ArgoDomain.')
+            except Exception as error:
+                debug(f"Failed to get argo domain: {error}")
+
+    if MY_DOMAIN:
+        current_argo_domain = MY_DOMAIN
+        debug(f'Overriding ArgoDomain with MY_DOMAIN: {current_argo_domain}')
+
+    UPLOAD_DATA = buildurl(current_argo_domain, MYIP, ISP)
+    debug(UPLOAD_DATA)
+    return current_argo_domain, UPLOAD_DATA
 
 def get_ip_and_isp():
-    ipapiurl = [
-        'https://api.ip.sb/geoip/',
-        'http://ip-api.com/json/',
-    ]
+    ipapiurl = ['https://api.ip.sb/geoip/', 'http://ip-api.com/json/']
     if MYIP_URL and MYIP_URL.strip():
         ipapiurl.append(MYIP_URL.strip())
 
@@ -471,6 +778,7 @@ def get_ip_and_isp():
         except (ValueError, TypeError, KeyError) as error:
             debug(f"Invalid IP/ISP response from {url}: {error}")
             continue
+
     return '1.1.1.1', 'UN'
 
 async def cleanfiles():
@@ -479,10 +787,11 @@ async def cleanfiles():
         files_to_delete = []
     else:
         files_to_delete = [
+            os.path.join(FILE_PATH, 'bot.so'),
             os.path.join(FILE_PATH, 'web.so'),
             os.path.join(FILE_PATH, 'npm.so'),
-            os.path.join(FILE_PATH, 'server.crt'),
-            os.path.join(FILE_PATH, 'server.key'),
+            os.path.join(FILE_PATH, 'tunnel.json'),
+            os.path.join(FILE_PATH, 'tunnel.yml')
         ]
     for filePath in files_to_delete:
         try:
@@ -517,16 +826,23 @@ async def upload_subscription(sub_name, upload_data, sub_url):
         debug(f"Subscription upload failed: {error}")
     return False, None
 
-async def keep_alive_run():
+async def subupload(initial_argo_domain, initial_upload_data, MYIP, ISP):
+    previous_argo_domain = initial_argo_domain
+    argo_domain = initial_argo_domain
+    UPLOAD_DATA = initial_upload_data
+
     while True:
+        if argo_domain != previous_argo_domain:
+            uploaded, _ = await upload_subscription(SUB_NAME, UPLOAD_DATA, SUB_URL)
+            if uploaded:
+                previous_argo_domain = argo_domain
+        else:
+            debug("domain name has not been updated, no need to upload")
+
         await asyncio.sleep(INTERVAL_SECONDS)
-        await keep_alive()
+        argo_domain, UPLOAD_DATA = await extract_domains(MYIP, ISP)
 
 def gracefulExit(signum, frame):
-    global shutdown_started
-    if shutdown_started:
-        return
-    shutdown_started = True
     info(f'Shutting down ({signum})...')
     os.kill(os.getpid(), signal.SIGKILL)
 
@@ -534,15 +850,16 @@ signal.signal(signal.SIGINT, gracefulExit)
 signal.signal(signal.SIGTERM, gracefulExit)
 
 async def main():
-    info("Discord Bot Start...")
+    info("Starting Server...")
     createFolder(FILE_PATH)
     cleanupOldFiles()
-
     await download_files()
+    await asyncio.sleep(5)
+
     MYIP, ISP = get_ip_and_isp()
-    await getcertificateandkey()
     await runapp()
-    UPLOAD_DATA = generate_links(MYIP, ISP)
+
+    argo_domain, UPLOAD_DATA = await extract_domains(MYIP, ISP)
 
     if ENABLE_HTTPSERVER:
         http_thread = threading.Thread(target=start_http_server, daemon=True)
@@ -551,11 +868,19 @@ async def main():
         debug('HTTP server disabled by ENABLE_HTTPSERVER=false')
 
     tasks = [asyncio.create_task(cleanfiles())]
+
     if SUB_URL and SUB_NAME:
         uploaded, _ = await upload_subscription(SUB_NAME, UPLOAD_DATA, SUB_URL)
         if not uploaded:
             debug('Initial subscription upload failed; services will continue running')
+        if KEEPALIVE and ENABLE_ARGO and not ARGO_AUTH and not ARGO_DOMAIN:
+            tasks.append(asyncio.create_task(subupload(argo_domain, UPLOAD_DATA, MYIP, ISP)))
+
     if KEEPALIVE:
+        async def keep_alive_run():
+            while True:
+                await asyncio.sleep(INTERVAL_SECONDS)
+                await keep_alive()
         tasks.append(asyncio.create_task(keep_alive_run()))
 
     try:
