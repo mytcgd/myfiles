@@ -16,7 +16,7 @@ import asyncio
 
 FILE_PATH = os.environ.get('FILE_PATH', './.cache')
 INTERVAL_SECONDS = int(os.environ.get("TIME", 100))
-ENABLE_HTTPSERVER = os.environ.get('ENABLE_HTTPSERVER', 'true').lower() == 'true'
+ENABLE_HTTPSERVER = os.environ.get('ENABLE_HTTPSERVER', 'false').lower() == 'true'
 DEBUG = os.environ.get('DEBUG', 'false').lower() == 'true'
 KEEPALIVE = os.environ.get('KEEPALIVE', 'false').lower() == 'true'
 PORT = int(os.environ.get('PORT', 20173))
